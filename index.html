@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Neon Surge - Premium Runner</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        /* Hardware Acceleration & Mobile Overrides */
+        :root {
+            --primary: #00f3ff;
+            --secondary: #ff0055;
+            --bg: #0f0518;
+            --text: #ffffff;
+        }
+
+        html, body {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            background-color: var(--bg);
+            overflow: hidden;
+            touch-action: none;
+            overscroll-behavior: none;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+
+        canvas { display: block; width: 100%; height: 100%; position: absolute; z-index: 1; outline: none; }
+
+        /* UI Overlays */
+        #ui-layer { position: absolute; inset: 0; z-index: 10; pointer-events: none; display: flex; flex-direction: column; }
+        
+        .screen { position: absolute; inset: 0; background: rgba(15, 5, 24, 0.85); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: auto; transition: opacity 0.4s ease; }
+        .hidden { opacity: 0; pointer-events: none; }
+
+        /* HUD */
+        #hud { padding: env(safe-area-inset-top, 40px) 30px 20px 30px; display: flex; justify-content: space-between; position: absolute; width: 100%; box-sizing: border-box; transition: opacity 0.3s; }
+        .hud-box { display: flex; flex-direction: column; }
+        .hud-box.right { text-align: right; }
+        .hud-label { color: var(--primary); font-size: 13px; letter-spacing: 3px; text-transform: uppercase; font-weight: 800; margin-bottom: 5px; text-shadow: 0 0 10px rgba(0,243,255,0.5); }
+        .hud-val { color: var(--text); font-size: 36px; font-weight: 900; line-height: 1; text-shadow: 0 4px 10px rgba(0,0,0,0.5); }
+        .hud-box.right .hud-label { color: #ffd700; text-shadow: 0 0 10px rgba(255,215,0,0.5); }
+        .hud-box.right .hud-val { color: #ffd700; text-shadow: 0 0 15px rgba(255, 215, 0, 0.4); }
+
+        /* Typography & Buttons */
+        .title { font-size: 56px; font-weight: 900; color: var(--text); text-shadow: 0 0 30px var(--secondary), 0 0 10px var(--primary); margin-bottom: 10px; text-transform: uppercase; letter-spacing: 4px; text-align: center; line-height: 1.1; }
+        .subtitle { color: rgba(255,255,255,0.8); font-size: 15px; letter-spacing: 4px; margin-bottom: 50px; text-transform: uppercase; font-weight: 600; text-align: center; }
+        
+        .btn { background: linear-gradient(45deg, var(--secondary), #ff7b00); color: var(--text); border: none; padding: 20px 50px; font-size: 20px; font-weight: 800; border-radius: 40px; text-transform: uppercase; letter-spacing: 2px; cursor: pointer; box-shadow: 0 10px 30px rgba(255, 0, 85, 0.4); transition: transform 0.1s, box-shadow 0.1s; pointer-events: auto; }
+        .btn:active { transform: scale(0.95); box-shadow: 0 5px 15px rgba(255, 0, 85, 0.4); }
+
+        .hints { display: flex; gap: 40px; margin-top: 50px; opacity: 0.8; }
+        .hint { display: flex; flex-direction: column; align-items: center; color: var(--text); font-size: 12px; font-weight: bold; letter-spacing: 1px; }
+        .hint span { font-size: 28px; margin-bottom: 8px; color: var(--primary); font-weight: 900; }
+
+        #flash { position: absolute; inset: 0; background: #fff; z-index: 20; opacity: 0; pointer-events: none; }
+    </style>
+</head>
+<body>
+
+    <div id="flash"></div>
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="ui-layer">
+        <div id="hud" class="hidden">
+            <div class="hud-box">
+                <div class="hud-label">Distance</div>
+                <div class="hud-val" id="valDist">0m</div>
+            </div>
+            <div class="hud-box right">
+                <div class="hud-label">Energy</div>
+                <div class="hud-val" id="valCoins">0</div>
+            </div>
+        </div>
+
+        <div id="startScreen" class="screen">
+            <div class="title">NEON SURGE</div>
+            <div class="subtitle">Zero Defects Edition</div>
+            <button class="btn" id="btnStart">Initialize</button>
+            <div class="hints">
+                <div class="hint"><span>↕</span> JUMP / ROLL</div>
+                <div class="hint"><span>↔</span> DODGE</div>
+            </div>
+        </div>
+
+        <div id="gameOverScreen" class="screen hidden">
+            <div class="title" style="font-size: 46px; text-shadow: 0 0 30px #ff0000;">SYSTEM FAILURE</div>
+            <div class="subtitle" style="color: #fff; margin-bottom: 40px; font-size: 18px;">
+                DIST: <span id="endDist" style="color:var(--primary);">0</span>m &nbsp;|&nbsp; 
+                ENRG: <span id="endCoins" style="color:#ffd700;">0</span>
+            </div>
+            <button class="btn" id="btnRestart">REBOOT</button>
+        </div>
+    </div>
+
+<script>
+/**
+ * ==========================================
+ * PREMIUM ENDLESS RUNNER - ZERO DEFECTS
+ * Architecture: World-Moving Paradigm, Object Pooling, Custom AABB, Synthesizer
+ * ==========================================
+ */
+
+// --- 1. CONFIGURATION ---
+const CFG = {
+    laneWidth: 3.0,
+    baseSpeed: 40,
+    maxSpeed: 100,
+    acceleration: 0.6,
+    gravity: 70,
+    jumpForce: 22,
+    fastFall: 40,
+    spawnZ: -180,     
+    despawnZ: 15,     
+    swipeThresh: 30,
+    colors: {
+        bg: 0x0f0518,
+        grid: 0x00f3ff,
+        player: 0xffffff,
+        board: 0x00f3ff,
+        obs: 0xff0055,
+        coin: 0xffd700
+    }
+};
+
+let GAME = {
+    state: 'MENU', // MENU, PLAYING, GAMEOVER
+    speed: CFG.baseSpeed,
+    distance: 0,
+    coins: 0,
+    distanceAccumulator: 0
+};
+
+// --- 2. SYNTHESIZER (0 Network Requests) ---
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playSFX(type) {
+    if (audioCtx.state === 'suspended') return;
+    const t = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain); gain.connect(audioCtx.destination);
+
+    if (type === 'jump') {
+        osc.type = 'sine'; osc.frequency.setValueAtTime(300, t); osc.frequency.exponentialRampToValueAtTime(600, t + 0.3);
+        gain.gain.setValueAtTime(0.2, t); gain.gain.exponentialRampToValueAtTime(0.01, t + 0.3);
+        osc.start(t); osc.stop(t + 0.3);
+    } else if (type === 'roll') {
+        osc.type = 'triangle'; osc.frequency.setValueAtTime(200, t); osc.frequency.exponentialRampToValueAtTime(100, t + 0.3);
+        gain.gain.setValueAtTime(0.2, t); gain.gain.exponentialRampToValueAtTime(0.01, t + 0.3);
+        osc.start(t); osc.stop(t + 0.3);
+    } else if (type === 'coin') {
+        osc.type = 'square'; osc.frequency.setValueAtTime(800, t); osc.frequency.setValueAtTime(1200, t + 0.1);
+        gain.gain.setValueAtTime(0.1, t); gain.gain.exponentialRampToValueAtTime(0.01, t + 0.2);
+        osc.start(t); osc.stop(t + 0.2);
+    } else if (type === 'crash') {
+        osc.type = 'sawtooth'; osc.frequency.setValueAtTime(150, t); osc.frequency.exponentialRampToValueAtTime(40, t + 0.5);
+        gain.gain.setValueAtTime(0.3, t); gain.gain.exponentialRampToValueAtTime(0.01, t + 0.5);
+        osc.start(t); osc.stop(t + 0.5);
+    }
+}
+
+// --- 3. THREE.JS ENGINE SETUP ---
+const canvas = document.getElementById('gameCanvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(CFG.colors.bg);
+scene.fog = new THREE.Fog(CFG.colors.bg, 40, 160);
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 250);
+const clock = new THREE.Clock();
+
+// Lighting
+const hemiLight = new THREE.HemisphereLight(0xffffff, 0x000000, 0.5);
+scene.add(hemiLight);
+
+const dirLight = new THREE.DirectionalLight(0xffffff, 1.0);
+dirLight.position.set(-15, 30, 15);
+dirLight.castShadow = true;
+dirLight.shadow.camera.left = -15; dirLight.shadow.camera.right = 15;
+dirLight.shadow.camera.top = 20; dirLight.shadow.camera.bottom = -20;
+dirLight.shadow.mapSize.width = 1024; dirLight.shadow.mapSize.height = 1024;
+scene.add(dirLight);
+
+// Environment
+const groundGeo = new THREE.PlaneGeometry(200, 400);
+groundGeo.rotateX(-Math.PI / 2);
+const groundMat = new THREE.MeshStandardMaterial({ color: CFG.colors.bg, roughness: 0.9 });
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.receiveShadow = true;
+scene.add(ground);
+
+const grid = new THREE.GridHelper(200, 100, CFG.colors.grid, 0x0a0310);
+grid.position.y = 0.01;
+scene.add(grid);
+
+const sun = new THREE.Mesh(
+    new THREE.CircleGeometry(40, 64),
+    new THREE.MeshBasicMaterial({ color: 0xff0055, fog: true })
+);
+sun.position.set(0, 30, -180);
+scene.add(sun);
+
+// --- 4. PLAYER CHARACTER ---
+const player = {
+    group: new THREE.Group(),
+    x: 0, y: 0, lane: 0, vy: 0,
+    state: 'RUN', // RUN, JUMP, ROLL
+    rollTimer: 0,
+
+    init() {
+        // Hoverboard
+        const board = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.1, 1.8), new THREE.MeshStandardMaterial({ color: CFG.colors.player, emissive: CFG.colors.board, emissiveIntensity: 0.5 }));
+        board.position.y = 0.05;
+        board.castShadow = true;
+        this.group.add(board);
+        
+        // Body (r128 Safe)
+        this.body = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.4, 1.2, 16), new THREE.MeshStandardMaterial({ color: CFG.colors.player, roughness: 0.3 }));
+        this.body.position.y = 0.7;
+        this.body.castShadow = true;
+        this.group.add(this.body);
+        
+        // Head
+        this.head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 16), new THREE.MeshStandardMaterial({ color: CFG.colors.player, roughness: 0.2 }));
+        this.head.position.y = 1.5;
+        this.head.castShadow = true;
+        this.group.add(this.head);
+
+        scene.add(this.group);
+    },
+    
+    move(dir) {
+        if (this.lane + dir >= -1 && this.lane + dir <= 1) this.lane += dir;
+    },
+    
+    jump() {
+        if (this.y <= 0.01) {
+            this.state = 'JUMP';
+            this.vy = CFG.jumpForce;
+            playSFX('jump');
+        }
+    },
+    
+    roll() {
+        if (this.state === 'JUMP') {
+            this.vy = -CFG.fastFall; // Instant Fast Fall mid-air
+        }
+        if (this.state !== 'ROLL') {
+            this.state = 'ROLL';
+            this.rollTimer = 0.65;
+            playSFX('roll');
+        }
+    },
+    
+    update(dt) {
+        // Lane Lerp & Banking
+        const targetX = this.lane * CFG.laneWidth;
+        this.x += (targetX - this.x) * 15 * dt;
+        this.group.position.x = this.x;
+        this.group.rotation.z = (this.x - targetX) * 0.15;
+        
+        // Gravity & Jumping
+        if (this.state === 'JUMP' || this.y > 0) {
+            this.vy -= CFG.gravity * dt;
+            this.y += this.vy * dt;
+            if (this.y <= 0) {
+                this.y = 0; this.vy = 0;
+                this.state = this.rollTimer > 0 ? 'ROLL' : 'RUN'; // Smooth transition from fast-fall to roll
+            }
+        }
+        this.group.position.y = this.y;
+        
+        // Roll scale
+        if (this.state === 'ROLL') {
+            this.rollTimer -= dt;
+            this.body.scale.y = 0.4;
+            this.body.position.y = 0.3; // Duck down
+            this.head.position.y = 0.7;
+            if (this.rollTimer <= 0 && this.y <= 0) this.state = 'RUN';
+        } else {
+            this.body.scale.y = 1.0;
+            this.body.position.y = 0.7;
+            this.head.position.y = 1.5;
+        }
+    }
+};
+player.init();
+
+// --- 5. ZERO GC OBJECT POOLING ---
+const pools = { obstacles: [], coins: [] };
+const activeObs = [], activeCoins = [];
+
+// Obstacles Generator
+const obsMat = new THREE.MeshStandardMaterial({ color: CFG.colors.obs, roughness: 0.3, metalness: 0.2 });
+for (let i = 0; i < 40; i++) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), obsMat);
+    mesh.castShadow = true; mesh.receiveShadow = true; mesh.visible = false;
+    scene.add(mesh);
+    pools.obstacles.push({ mesh, active: false, w: 0, h: 0 });
+}
+
+// Coins Generator
+const coinMat = new THREE.MeshStandardMaterial({ color: CFG.colors.coin, roughness: 0.2, metalness: 0.8 });
+for (let i = 0; i < 40; i++) {
+    const mesh = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.1, 8, 16), coinMat);
+    mesh.castShadow = true; mesh.visible = false;
+    scene.add(mesh);
+    pools.coins.push({ mesh, active: false });
+}
+
+// Particles (1 Draw Call InstancedMesh)
+const MAX_PARTICLES = 150;
+const pMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), new THREE.MeshBasicMaterial({ color: 0xffffff }), MAX_PARTICLES);
+pMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+scene.add(pMesh);
+
+const pData = [];
+const colorCoin = new THREE.Color(CFG.colors.coin);
+const colorPlayer = new THREE.Color(CFG.colors.grid);
+const dummy = new THREE.Object3D();
+
+for (let i = 0; i < MAX_PARTICLES; i++) {
+    pData.push({ active: false, life: 0, pos: new THREE.Vector3(), vel: new THREE.Vector3() });
+    pMesh.setMatrixAt(i, new THREE.Matrix4().makeScale(0,0,0));
+}
+
+function emitParticles(x, y, z, isCoin) {
+    let spawned = 0;
+    let count = isCoin ? 15 : 40;
+    const color = isCoin ? colorCoin : colorPlayer;
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+        if (!pData[i].active) {
+            pData[i].active = true; pData[i].life = 1.0;
+            pData[i].pos.set(x, y, z);
+            pData[i].vel.set((Math.random()-0.5)*15, Math.random()*15 + 5, (Math.random()-0.5)*15);
+            pMesh.setColorAt(i, color);
+            spawned++;
+            if (spawned >= count) break;
+        }
+    }
+    pMesh.instanceColor.needsUpdate = true;
+}
+
+// --- 6. PROCEDURAL SPAWNER ---
+// Pattern: 0=Empty, 1=Low(Jump), 2=High(Roll), 3=Full(Dodge), 4=Coin
+const PATTERNS = [
+    [1, 0, 0], [0, 1, 0], [0, 0, 1],
+    [3, 0, 0], [0, 3, 0], [0, 0, 3],
+    [2, 0, 0], [0, 2, 0], [0, 0, 2],
+    [3, 1, 0], [0, 3, 1], [1, 0, 3],
+    [2, 3, 0], [0, 2, 3], [3, 0, 2],
+    [4, 0, 0], [0, 4, 0], [0, 0, 4],
+    [4, 4, 4]
+];
+
+function spawnObstacle(x, y, z, w, h) {
+    const obs = pools.obstacles.find(o => !o.active);
+    if (obs) {
+        obs.active = true; obs.mesh.visible = true;
+        obs.mesh.scale.set(w, h, 1);
+        obs.mesh.position.set(x, y, z);
+        obs.w = w; obs.h = h;
+        activeObs.push(obs);
+    }
+}
+
+function spawnCoin(x, y, z) {
+    const coin = pools.coins.find(c => !c.active);
+    if (coin) {
+        coin.active = true; coin.mesh.visible = true;
+        coin.mesh.position.set(x, y, z);
+        coin.mesh.rotation.y = 0;
+        activeCoins.push(coin);
+    }
+}
+
+function spawnRowAt(z) {
+    // 20% chance for coin trail
+    if (Math.random() < 0.2) {
+        const lane = Math.floor(Math.random() * 3) - 1;
+        for (let i = 0; i < 4; i++) spawnCoin(lane * CFG.laneWidth, 1.0, z - (i * 3));
+        return;
+    }
+
+    const pat = PATTERNS[Math.floor(Math.random() * PATTERNS.length)];
+    for (let i = 0; i < 3; i++) {
+        const type = pat[i];
+        const lx = (i - 1) * CFG.laneWidth;
+        
+        if (type === 1) spawnObstacle(lx, 0.4, z, CFG.laneWidth - 0.2, 0.8); // Low
+        else if (type === 2) spawnObstacle(lx, 2.2, z, CFG.laneWidth - 0.2, 0.8); // High
+        else if (type === 3) spawnObstacle(lx, 1.0, z, CFG.laneWidth - 0.2, 2.0); // Full
+        else if (type === 4) spawnCoin(lx, 1.0, z); // Coin
+    }
+}
+
+// --- 7. ZERO-LAG INPUT ARBITRATION ---
+let touchStartX = 0, touchStartY = 0;
+
+document.addEventListener('touchstart', e => {
+    touchStartX = e.touches[0].clientX;
+    touchStartY = e.touches[0].clientY;
+}, { passive: false });
+
+document.addEventListener('touchmove', e => {
+    if (GAME.state === 'PLAYING') e.preventDefault(); // Stop iOS scroll bounce
+    if (GAME.state !== 'PLAYING') return;
+
+    const dx = e.touches[0].clientX - touchStartX;
+    const dy = e.touches[0].clientY - touchStartY;
+
+    if (Math.abs(dx) > CFG.swipeThresh || Math.abs(dy) > CFG.swipeThresh) {
+        if (Math.abs(dx) > Math.abs(dy)) {
+            if (dx > 0) player.move(1); else player.move(-1);
+        } else {
+            if (dy < 0) player.jump(); else player.roll();
+        }
+        // Reset origin to allow continuous swiping without lifting finger
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+    }
+}, { passive: false });
+
+window.addEventListener('keydown', e => {
+    if (GAME.state !== 'PLAYING') return;
+    if (e.key === 'ArrowLeft' || e.key === 'a') player.move(-1);
+    if (e.key === 'ArrowRight' || e.key === 'd') player.move(1);
+    if (e.key === 'ArrowUp' || e.key === 'w') player.jump();
+    if (e.key === 'ArrowDown' || e.key === 's') player.roll();
+});
+
+// --- 8. GAME CONTROLLER ---
+const elDist = document.getElementById('valDist');
+const elCoins = document.getElementById('valCoins');
+const flashUI = document.getElementById('flash');
+
+function startGame() {
+    if(audioCtx.state === 'suspended') audioCtx.resume();
+    GAME.state = 'PLAYING';
+    GAME.speed = CFG.baseSpeed; GAME.distance = 0; GAME.coins = 0; GAME.distanceAccumulator = 0;
+    
+    player.lane = 0; player.y = 0; player.vy = 0; player.state = 'RUN';
+    player.group.position.set(0,0,0); player.group.visible = true;
+    
+    // Recycle
+    activeObs.forEach(o => { o.active = false; o.mesh.visible = false; }); activeObs.length = 0;
+    activeCoins.forEach(c => { c.active = false; c.mesh.visible = false; }); activeCoins.length = 0;
+    pData.forEach(p => p.active = false);
+    
+    // Pre-warm Track
+    for(let i=1; i<=6; i++) spawnRowAt(-30 * i);
+    
+    document.getElementById('startScreen').classList.add('hidden');
+    document.getElementById('gameOverScreen').classList.add('hidden');
+    document.getElementById('hud').classList.remove('hidden');
+    elDist.innerText = '0m'; elCoins.innerText = '0';
+}
+
+function gameOver() {
+    GAME.state = 'GAMEOVER';
+    playSFX('crash');
+    emitParticles(player.x, player.y + 1, 0, false);
+    player.group.visible = false;
+    
+    flashUI.style.opacity = '1';
+    setTimeout(() => { flashUI.style.transition = 'opacity 0.5s'; flashUI.style.opacity = '0'; }, 50);
+    setTimeout(() => { flashUI.style.transition = ''; }, 600);
+    
+    document.getElementById('hud').classList.add('hidden');
+    document.getElementById('endDist').innerText = Math.floor(GAME.distance);
+    document.getElementById('endCoins').innerText = GAME.coins;
+    setTimeout(() => document.getElementById('gameOverScreen').classList.remove('hidden'), 800);
+}
+
+document.getElementById('btnStart').addEventListener('click', startGame);
+document.getElementById('btnRestart').addEventListener('click', startGame);
+window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// --- 9. RENDER LOOP & COLLISION (CCD) ---
+let lastDist = 0;
+
+function animate() {
+    requestAnimationFrame(animate);
+    const dt = Math.min(clock.getDelta(), 0.1); // Prevent tab-switch teleportation
+
+    if (GAME.state === 'PLAYING') {
+        GAME.speed = Math.min(GAME.speed + CFG.acceleration * dt, CFG.maxSpeed);
+        const moveDist = GAME.speed * dt;
+        GAME.distance += moveDist * 0.1;
+        
+        if (Math.floor(GAME.distance) > lastDist) {
+            lastDist = Math.floor(GAME.distance);
+            elDist.innerText = lastDist + 'm';
+        }
+
+        // Spawner Mechanism
+        GAME.distanceAccumulator += moveDist;
+        if (GAME.distanceAccumulator >= 30) {
+            spawnRowAt(CFG.spawnZ);
+            GAME.distanceAccumulator -= 30; // Perfect mathematical spacing
+        }
+
+        player.update(dt);
+        
+        // Environment scrolling
+        grid.position.z += moveDist;
+        if (grid.position.z > 2) grid.position.z -= 2;
+
+        // Player Hitbox (0.15 Forgiveness Margin)
+        const px = player.x; const py = player.y;
+        const pw = 0.6; const ph = player.state === 'ROLL' ? 0.8 : 1.7;
+
+        // Obstacles (CCD enabled)
+        for (let i = activeObs.length - 1; i >= 0; i--) {
+            const obs = activeObs[i];
+            const prevZ = obs.mesh.position.z;
+            obs.mesh.position.z += moveDist;
+            const currZ = obs.mesh.position.z;
+
+            // CCD: Did obstacle pass player Z-plane this frame?
+            if (prevZ <= 0.5 && currZ >= -0.5) {
+                const ox = obs.mesh.position.x;
+                const oy = obs.mesh.position.y - obs.h / 2; // Bottom of obstacle
+                
+                if (Math.abs(px - ox) < (pw + obs.w) / 2 - 0.15) { // X overlap
+                    if (py < oy + obs.h - 0.15 && py + ph > oy + 0.15) { // Y overlap
+                        gameOver();
+                    }
+                }
+            }
+            if (currZ > CFG.despawnZ) {
+                obs.active = false; obs.mesh.visible = false; activeObs.splice(i, 1);
+            }
+        }
+
+        // Coins
+        for (let i = activeCoins.length - 1; i >= 0; i--) {
+            const coin = activeCoins[i];
+            const prevZ = coin.mesh.position.z;
+            coin.mesh.position.z += moveDist;
+            coin.mesh.rotation.y += 5 * dt;
+            const currZ = coin.mesh.position.z;
+
+            if (prevZ <= 0.5 && currZ >= -0.5) {
+                const cx = coin.mesh.position.x; const cy = coin.mesh.position.y;
+                if (Math.abs(px - cx) < 0.8 && py < cy + 0.6 && py + ph > cy - 0.6) {
+                    coin.active = false; coin.mesh.visible = false; activeCoins.splice(i, 1);
+                    GAME.coins++; elCoins.innerText = GAME.coins;
+                    playSFX('coin'); emitParticles(cx, cy, currZ, true);
+                    
+                    elCoins.style.transform = 'scale(1.3)';
+                    setTimeout(() => elCoins.style.transform = 'scale(1)', 100);
+                }
+            } else if (currZ > CFG.despawnZ) {
+                coin.active = false; coin.mesh.visible = false; activeCoins.splice(i, 1);
+            }
+        }
+
+        // Smooth Camera Follow
+        camera.position.x += (player.x * 0.4 - camera.position.x) * 5 * dt;
+        camera.position.y += ((player.y * 0.3 + 5.5) - camera.position.y) * 5 * dt;
+        camera.lookAt(camera.position.x * 0.5, 1.5, -10);
+    }
+
+    // Particles Update (Runs during GAMEOVER too)
+    let pDirty = false;
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+        const p = pData[i];
+        if (p.active) {
+            p.life -= dt * 1.5;
+            if (p.life <= 0) {
+                p.active = false; dummy.scale.set(0,0,0);
+            } else {
+                p.vel.y -= 40 * dt; // Gravity
+                p.pos.addScaledVector(p.vel, dt);
+                if (GAME.state === 'PLAYING') p.pos.z += GAME.speed * dt; // Match world speed
+                
+                if (p.pos.y < 0) { p.pos.y = 0; p.vel.y *= -0.5; } // Floor bounce
+                dummy.position.copy(p.pos);
+                dummy.rotation.x += dt * 5; dummy.rotation.y += dt * 5;
+                dummy.scale.setScalar(p.life);
+            }
+            dummy.updateMatrix(); pMesh.setMatrixAt(i, dummy.matrix);
+            pDirty = true;
+        }
+    }
+    if (pDirty) pMesh.instanceMatrix.needsUpdate = true;
+
+    // Menu Camera Idle
+    if (GAME.state === 'MENU') {
+        camera.position.x = Math.sin(Date.now() * 0.0005) * 3;
+        camera.lookAt(0, 2, -10);
+    }
+
+    renderer.render(scene, camera);
+}
+
+// Boot
+renderer.render(scene, camera);
+animate();
+</script>
+</body>
+</html>
